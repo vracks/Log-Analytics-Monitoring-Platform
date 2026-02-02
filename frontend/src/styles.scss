@@ -1,0 +1,195 @@
+// Variables
+$font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+
+// Base styles
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: $font-family;
+  font-size: 14px;
+  color: #1e293b;
+  background-color: #f8fafc;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+// Typography
+h1, h2, h3, h4, h5, h6 {
+  margin: 0;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+a {
+  color: #3b82f6;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+// PrimeNG customizations
+.p-component {
+  font-family: $font-family;
+}
+
+// Card styles
+.card {
+  background: #ffffff;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1);
+  padding: 1.5rem;
+}
+
+// Button overrides
+.p-button {
+  font-weight: 500;
+}
+
+// Input overrides
+.p-inputtext {
+  &:focus {
+    box-shadow: 0 0 0 2px #bfdbfe;
+  }
+}
+
+// Toast customizations
+.p-toast {
+  opacity: 1;
+}
+
+// Table customizations
+.p-datatable {
+  .p-datatable-thead > tr > th {
+    background: #f8fafc;
+    font-weight: 600;
+  }
+
+  .p-datatable-tbody > tr:hover {
+    background: #f1f5f9;
+  }
+}
+
+// Sidebar customizations
+.p-sidebar {
+  .p-sidebar-header {
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid #e2e8f0;
+  }
+}
+
+// Menu customizations
+.p-menu {
+  .p-menuitem-link {
+    &:hover {
+      background: #f1f5f9;
+    }
+
+    &.active {
+      background: #eff6ff;
+      color: #3b82f6;
+    }
+  }
+}
+
+// Scrollbar customizations
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+
+  &:hover {
+    background: #94a3b8;
+  }
+}
+
+// Utility classes
+.text-muted {
+  color: #64748b;
+}
+
+.text-sm {
+  font-size: 0.875rem;
+}
+
+.text-xs {
+  font-size: 0.75rem;
+}
+
+.font-medium {
+  font-weight: 500;
+}
+
+.font-semibold {
+  font-weight: 600;
+}
+
+// Log level colors
+.log-level {
+  &-error {
+    color: #dc2626;
+    background: #fef2f2;
+  }
+
+  &-warn {
+    color: #d97706;
+    background: #fffbeb;
+  }
+
+  &-info {
+    color: #2563eb;
+    background: #eff6ff;
+  }
+
+  &-debug {
+    color: #6b7280;
+    background: #f9fafb;
+  }
+}
+
+// Status badges
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+
+  &-success {
+    background: #dcfce7;
+    color: #166534;
+  }
+
+  &-warning {
+    background: #fef3c7;
+    color: #92400e;
+  }
+
+  &-error {
+    background: #fee2e2;
+    color: #991b1b;
+  }
+
+  &-info {
+    background: #dbeafe;
+    color: #1e40af;
+  }
+}

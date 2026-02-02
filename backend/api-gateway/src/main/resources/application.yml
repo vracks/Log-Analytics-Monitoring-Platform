@@ -1,0 +1,108 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: api-gateway
+
+  cloud:
+    gateway:
+      default-filters:
+        - DedupeResponseHeader=Access-Control-Allow-Credentials Access-Control-Allow-Origin
+      globalcors:
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns: "*"
+            allowedMethods: "*"
+            allowedHeaders: "*"
+            allowCredentials: true
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+# Service URLs
+services:
+  auth-service:
+    url: ${AUTH_SERVICE_URL:http://localhost:8081}
+  log-service:
+    url: ${LOG_SERVICE_URL:http://localhost:8082}
+  metrics-service:
+    url: ${METRICS_SERVICE_URL:http://localhost:8083}
+  alert-service:
+    url: ${ALERT_SERVICE_URL:http://localhost:8084}
+  tracing-service:
+    url: ${TRACING_SERVICE_URL:http://localhost:8085}
+  dashboard-service:
+    url: ${DASHBOARD_SERVICE_URL:http://localhost:8086}
+  ingestion-service:
+    url: ${INGESTION_SERVICE_URL:http://localhost:8087}
+  notification-service:
+    url: ${NOTIFICATION_SERVICE_URL:http://localhost:8088}
+
+# JWT Configuration
+jwt:
+  secret: ${JWT_SECRET:dGhpcyBpcyBhIHNhbXBsZSBzZWNyZXQga2V5IGZvciBkZXZlbG9wbWVudCBvbmx5IQ==}
+
+# Actuator
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,gateway
+  endpoint:
+    health:
+      show-details: when_authorized
+    gateway:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+# Resilience4j Circuit Breaker
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        slidingWindowSize: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10000
+        permittedNumberOfCallsInHalfOpenState: 3
+  timelimiter:
+    configs:
+      default:
+        timeoutDuration: 30s
+
+# Logging
+logging:
+  level:
+    com.lamp: DEBUG
+    org.springframework.cloud.gateway: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} - %msg%n"
+
+---
+# Docker profile
+spring:
+  config:
+    activate:
+      on-profile: docker
+
+services:
+  auth-service:
+    url: http://auth-service:8081
+  log-service:
+    url: http://log-service:8082
+  metrics-service:
+    url: http://metrics-service:8083
+  alert-service:
+    url: http://alert-service:8084
+  tracing-service:
+    url: http://tracing-service:8085
+  dashboard-service:
+    url: http://dashboard-service:8086
+  ingestion-service:
+    url: http://ingestion-service:8087
+  notification-service:
+    url: http://notification-service:8088

@@ -1,0 +1,440 @@
+version: '3.8'
+
+# ===========================================
+# Log Analytics & Monitoring Platform (LAMP)
+# Docker Compose Configuration
+# ===========================================
+
+services:
+  # ===========================================
+  # Infrastructure Services
+  # ===========================================
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: lamp-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lamp}
+      POSTGRES_USER: ${POSTGRES_USER:-lamp_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lamp_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-lamp_user} -d ${POSTGRES_DB:-lamp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - lamp-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: lamp-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - lamp-network
+
+  # ===========================================
+  # Message Broker (Phase 2)
+  # ===========================================
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: lamp-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    networks:
+      - lamp-network
+    profiles:
+      - phase2
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: lamp-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_DELETE_TOPIC_ENABLE: "true"
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - lamp-network
+    profiles:
+      - phase2
+
+  # ===========================================
+  # Log Storage (Phase 2)
+  # ===========================================
+
+  opensearch:
+    image: opensearchproject/opensearch:2.11.0
+    container_name: lamp-opensearch
+    environment:
+      - discovery.type=single-node
+      - plugins.security.disabled=true
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
+      - bootstrap.memory_lock=true
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - opensearch_data:/usr/share/opensearch/data
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - lamp-network
+    profiles:
+      - phase2
+
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.11.0
+    container_name: lamp-opensearch-dashboards
+    ports:
+      - "5601:5601"
+    environment:
+      OPENSEARCH_HOSTS: '["http://opensearch:9200"]'
+      DISABLE_SECURITY_DASHBOARDS_PLUGIN: "true"
+    depends_on:
+      - opensearch
+    networks:
+      - lamp-network
+    profiles:
+      - phase2
+
+  # ===========================================
+  # Metrics Storage (Phase 3)
+  # ===========================================
+
+  prometheus:
+    image: prom/prometheus:v2.47.0
+    container_name: lamp-prometheus
+    volumes:
+      - ./infrastructure/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infrastructure/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+      - '--web.enable-remote-write-receiver'
+    ports:
+      - "9090:9090"
+    networks:
+      - lamp-network
+    profiles:
+      - phase3
+
+  # ===========================================
+  # Tracing (Phase 5)
+  # ===========================================
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.51
+    container_name: lamp-jaeger
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+      - "14268:14268"
+    networks:
+      - lamp-network
+    profiles:
+      - phase5
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.88.0
+    container_name: lamp-otel-collector
+    command: ["--config=/etc/otel-collector-config.yml"]
+    volumes:
+      - ./infrastructure/otel/otel-collector-config.yml:/etc/otel-collector-config.yml:ro
+    ports:
+      - "4319:4317"
+      - "4320:4318"
+      - "8888:8888"
+    depends_on:
+      - jaeger
+    networks:
+      - lamp-network
+    profiles:
+      - phase5
+
+  # ===========================================
+  # Backend Services
+  # ===========================================
+
+  api-gateway:
+    build:
+      context: ./backend/api-gateway
+      dockerfile: Dockerfile
+    container_name: lamp-api-gateway
+    ports:
+      - "${API_GATEWAY_PORT:-8080}:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - AUTH_SERVICE_URL=http://auth-service:8081
+      - LOG_SERVICE_URL=http://log-service:8082
+      - METRICS_SERVICE_URL=http://metrics-service:8083
+      - ALERT_SERVICE_URL=http://alert-service:8084
+      - TRACING_SERVICE_URL=http://tracing-service:8085
+      - DASHBOARD_SERVICE_URL=http://dashboard-service:8086
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - backend
+
+  auth-service:
+    build:
+      context: ./backend/auth-service
+      dockerfile: Dockerfile
+    container_name: lamp-auth-service
+    ports:
+      - "${AUTH_SERVICE_PORT:-8081}:8081"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=${JWT_SECRET:-your-256-bit-secret-key-here-change-in-production}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - backend
+
+  log-service:
+    build:
+      context: ./backend/log-service
+      dockerfile: Dockerfile
+    container_name: lamp-log-service
+    ports:
+      - "${LOG_SERVICE_PORT:-8082}:8082"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+      - OPENSEARCH_HOST=opensearch
+      - OPENSEARCH_PORT=9200
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - phase2
+
+  ingestion-service:
+    build:
+      context: ./backend/ingestion-service
+      dockerfile: Dockerfile
+    container_name: lamp-ingestion-service
+    ports:
+      - "${INGESTION_SERVICE_PORT:-8087}:8087"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+    networks:
+      - lamp-network
+    profiles:
+      - phase2
+
+  metrics-service:
+    build:
+      context: ./backend/metrics-service
+      dockerfile: Dockerfile
+    container_name: lamp-metrics-service
+    ports:
+      - "${METRICS_SERVICE_PORT:-8083}:8083"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+      - PROMETHEUS_URL=http://prometheus:9090
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - phase3
+
+  alert-service:
+    build:
+      context: ./backend/alert-service
+      dockerfile: Dockerfile
+    container_name: lamp-alert-service
+    ports:
+      - "${ALERT_SERVICE_PORT:-8084}:8084"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - OPENSEARCH_HOST=opensearch
+      - PROMETHEUS_URL=http://prometheus:9090
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - phase4
+
+  tracing-service:
+    build:
+      context: ./backend/tracing-service
+      dockerfile: Dockerfile
+    container_name: lamp-tracing-service
+    ports:
+      - "${TRACING_SERVICE_PORT:-8085}:8085"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+      - JAEGER_QUERY_URL=http://jaeger:16686
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - phase5
+
+  dashboard-service:
+    build:
+      context: ./backend/dashboard-service
+      dockerfile: Dockerfile
+    container_name: lamp-dashboard-service
+    ports:
+      - "${DASHBOARD_SERVICE_PORT:-8086}:8086"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - phase3
+
+  notification-service:
+    build:
+      context: ./backend/notification-service
+      dockerfile: Dockerfile
+    container_name: lamp-notification-service
+    ports:
+      - "${NOTIFICATION_SERVICE_PORT:-8088}:8088"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-lamp}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-lamp_user}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-lamp_password}
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - SMTP_HOST=${SMTP_HOST:-smtp.example.com}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USERNAME=${SMTP_USERNAME:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - lamp-network
+    profiles:
+      - phase4
+
+  # ===========================================
+  # Frontend
+  # ===========================================
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: lamp-frontend
+    ports:
+      - "${FRONTEND_PORT:-4200}:80"
+    environment:
+      - API_URL=http://localhost:8080
+    depends_on:
+      - api-gateway
+    networks:
+      - lamp-network
+    profiles:
+      - frontend
+
+# ===========================================
+# Volumes
+# ===========================================
+
+volumes:
+  postgres_data:
+  redis_data:
+  zookeeper_data:
+  zookeeper_log:
+  kafka_data:
+  opensearch_data:
+  prometheus_data:
+
+# ===========================================
+# Networks
+# ===========================================
+
+networks:
+  lamp-network:
+    name: lamp-network
+    driver: bridge
